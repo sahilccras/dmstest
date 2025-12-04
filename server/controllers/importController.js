@@ -129,31 +129,66 @@ const importDrugs = async (req, res) => {
           }
         }
 
-        // STEP 3: Import into drugs table
-        const query = `
-          INSERT INTO drugs (
-            drug_type, name, batch_no, description, stock,
-            mfg_date, exp_date, price, created_by, category
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-          RETURNING id`;
+        // STEP 3: Check if drug exists and update or insert
+        const batchNo = row.Batch_No || row['Batch No'] || row.batch_no || null;
+        const stockToAdd = parseInt(row.Stock || row.stock) || 0;
 
-        const values = [
-          drugType,
+        // Check for existing drug record with same name, batch, and creator
+        const existingDrugQuery = `
+          SELECT id, stock FROM drugs
+          WHERE name = $1
+          AND (batch_no = $2 OR ($2 IS NULL AND batch_no IS NULL))
+          AND created_by = $3
+        `;
+
+        const existingDrug = await db.query(existingDrugQuery, [
           drugName,
-          row.Batch_No || row['Batch No'] || row.batch_no || null,
-          row.Description || row.description || '',
-          parseInt(row.Stock || row.stock) || 0,
-          null, // mfg_date - optional
-          null, // exp_date - optional
-          parseFloat(row.Price || row.price) || 0,
-          req.user.id,
-          row.Category || row.category || null,
-        ];
+          batchNo,
+          req.user.id
+        ]);
 
-        console.log('Inserting into drugs table with values:', values);
-        const result = await db.query(query, values);
-        successCount++;
-        console.log(`✓ Row ${index + 1} imported successfully with ID: ${result.rows[0].id}`);
+        if (existingDrug.rows.length > 0) {
+          // UPDATE existing record
+          const currentStock = existingDrug.rows[0].stock;
+          const drugId = existingDrug.rows[0].id;
+          const newStock = currentStock + stockToAdd;
+
+          console.log(`Updating existing drug (ID: ${drugId}). Stock: ${currentStock} -> ${newStock}`);
+
+          await db.query(
+            'UPDATE drugs SET stock = $1, updated_at = NOW() WHERE id = $2',
+            [newStock, drugId]
+          );
+
+          successCount++;
+          console.log(`✓ Row ${index + 1} updated successfully`);
+        } else {
+          // INSERT new record
+          const query = `
+            INSERT INTO drugs (
+              drug_type, name, batch_no, description, stock,
+              mfg_date, exp_date, price, created_by, category
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            RETURNING id`;
+
+          const values = [
+            drugType,
+            drugName,
+            batchNo,
+            row.Description || row.description || '',
+            stockToAdd,
+            null, // mfg_date - optional
+            null, // exp_date - optional
+            parseFloat(row.Price || row.price) || 0,
+            req.user.id,
+            row.Category || row.category || null,
+          ];
+
+          console.log('Inserting into drugs table with values:', values);
+          const result = await db.query(query, values);
+          successCount++;
+          console.log(`✓ Row ${index + 1} imported successfully with ID: ${result.rows[0].id}`);
+        }
         
       } catch (error) {
         console.log(`✗ Row ${index + 1} error:`, error.message);
